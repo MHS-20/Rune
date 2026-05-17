@@ -35,12 +35,7 @@ pub async fn run(args: &crate::cli::Args) -> Result<()> {
     }
 
     lock::read_lock().await?;
-
-    // Resolve the full dependency tree
     let info = list::list(&root).await?;
-
-    // Write the lock file (fire and forget)
-    let lock_write = tokio::spawn(async { lock::write_lock().await });
 
     let total = info.top_level.len() + info.unsatisfied.len();
     log::prepare_install(total as u64);
@@ -52,7 +47,6 @@ pub async fn run(args: &crate::cli::Args) -> Result<()> {
         .collect();
     futures::future::try_join_all(top_level_installs).await?;
 
-    // Install conflicting packages nested under their parent
     let nested_installs: Vec<_> = info
         .unsatisfied
         .iter()
@@ -67,8 +61,7 @@ pub async fn run(args: &crate::cli::Args) -> Result<()> {
     let pretty = serde_json::to_string_pretty(&root)?;
     tokio::fs::write(&json_path, pretty + "\n").await?;
 
-    lock_write.await??;
-
+    lock::write_lock().await?;
     Ok(())
 }
 

@@ -1,8 +1,7 @@
 use anyhow::{bail, Result};
 use serde::Deserialize;
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// The dist block inside a single version entry.
 #[derive(Debug, Clone, Deserialize)]
@@ -21,7 +20,13 @@ pub struct VersionMeta {
 
 /// A manifest maps version strings to their metadata.
 pub type Manifest = HashMap<String, VersionMeta>;
+
 static CACHE: Mutex<Option<HashMap<String, Arc<Manifest>>>> = Mutex::new(None);
+static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+
+fn get_client() -> &'static reqwest::Client {
+    CLIENT.get_or_init(reqwest::Client::new)
+}
 
 fn get_registry() -> String {
     std::env::var("REGISTRY").unwrap_or_else(|_| "https://registry.npmjs.org/".to_string())
@@ -31,7 +36,7 @@ fn with_cache<F, R>(f: F) -> R
 where
     F: FnOnce(&mut HashMap<String, Arc<Manifest>>) -> R,
 {
-    let mut guard = CACHE.lock().unwrap();
+    let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let cache = guard.get_or_insert_with(HashMap::new);
     f(cache)
 }
@@ -45,8 +50,7 @@ pub async fn resolve(name: &str) -> Result<Arc<Manifest>> {
     let registry = get_registry();
     let url = format!("{registry}{name}");
 
-    let client = reqwest::Client::new();
-    let response = client.get(&url).send().await?;
+    let response = get_client().get(&url).send().await?;
 
     #[derive(Deserialize)]
     #[serde(untagged)]
@@ -68,3 +72,4 @@ pub async fn resolve(name: &str) -> Result<Arc<Manifest>> {
         }
     }
 }
+

@@ -24,7 +24,7 @@ fn with_old<F, R>(f: F) -> R
 where
     F: FnOnce(&Lock) -> R,
 {
-    let guard = OLD_LOCK.lock().unwrap();
+    let guard = OLD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let lock = guard.as_ref().expect("old lock not initialised");
     f(lock)
 }
@@ -33,14 +33,14 @@ fn with_new<F, R>(f: F) -> R
 where
     F: FnOnce(&mut Lock) -> R,
 {
-    let mut guard = NEW_LOCK.lock().unwrap();
+    let mut guard = NEW_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let lock = guard.get_or_insert_with(Lock::new);
     f(lock)
 }
 
 pub fn init_locks() {
-    *OLD_LOCK.lock().unwrap() = Some(Lock::new());
-    *NEW_LOCK.lock().unwrap() = Some(Lock::new());
+    *OLD_LOCK.lock().unwrap_or_else(|e| e.into_inner()) = Some(Lock::new());
+    *NEW_LOCK.lock().unwrap_or_else(|e| e.into_inner()) = Some(Lock::new());
 }
 
 /// Upsert a package entry into the new lock.
@@ -90,7 +90,7 @@ pub async fn read_lock() -> Result<()> {
     let content = tokio::fs::read_to_string(path).await?;
     let parsed: Lock = serde_yaml::from_str(&content)?;
 
-    let mut guard = OLD_LOCK.lock().unwrap();
+    let mut guard = OLD_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     *guard = Some(parsed);
     Ok(())
 }
