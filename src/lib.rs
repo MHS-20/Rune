@@ -6,7 +6,6 @@ pub mod resolve;
 pub mod utils;
 
 use anyhow::Result;
-use std::path::Path;
 
 /// Main entry point for the package manager logic
 pub async fn run(args: &crate::cli::Args) -> Result<()> {

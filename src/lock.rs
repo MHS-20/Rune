@@ -1,5 +1,4 @@
 use crate::resolve::Manifest;
-use crate::utils::sort_keys;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -75,12 +74,7 @@ pub fn get_item(name: &str, constraint: &str) -> Option<Manifest> {
 
 pub async fn write_lock() -> Result<()> {
     let lock_data = with_new(|lock| lock.clone());
-    let sorted = sort_keys(
-        lock_data
-            .into_iter()
-            .collect::<std::collections::BTreeMap<String, LockEntry>>()
-    );
-    let yaml = serde_yaml::to_string(&sorted)?;
+    let yaml = serde_yaml::to_string(&lock_data)?;
     tokio::fs::write("./rune.yml", yaml).await?;
     Ok(())
 }

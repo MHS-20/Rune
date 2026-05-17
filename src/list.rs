@@ -42,12 +42,16 @@ type UnsatisfiedVec = Vec<UnsatisfiedEntry>;
 
 fn top_level_state() -> Arc<Mutex<TopLevelMap>> {
     static STATE: std::sync::OnceLock<Arc<Mutex<TopLevelMap>>> = std::sync::OnceLock::new();
-    STATE.get_or_init(|| Arc::new(Mutex::new(HashMap::new()))).clone()
+    STATE
+        .get_or_init(|| Arc::new(Mutex::new(HashMap::new())))
+        .clone()
 }
 
 fn unsatisfied_state() -> Arc<Mutex<UnsatisfiedVec>> {
     static STATE: std::sync::OnceLock<Arc<Mutex<UnsatisfiedVec>>> = std::sync::OnceLock::new();
-    STATE.get_or_init(|| Arc::new(Mutex::new(Vec::new()))).clone()
+    STATE
+        .get_or_init(|| Arc::new(Mutex::new(Vec::new())))
+        .clone()
 }
 
 #[derive(Debug, Clone)]
@@ -81,11 +85,9 @@ async fn collect_deps(
         .get(matched)
         .ok_or_else(|| anyhow!("Manifest missing entry for {matched}"))?;
 
-    let top_level = top_level_state();
-    let unsatisfied = unsatisfied_state();
-
     {
-        let mut tl = top_level.lock().unwrap();
+        let tl_state = top_level_state();
+        let mut tl = tl_state.lock().unwrap();
         if !tl.contains_key(&name) {
             tl.insert(
                 name.clone(),
@@ -95,48 +97,16 @@ async fn collect_deps(
                 },
             );
         } else {
-            let existing_version = tl[&name].version.clone();
-            if satisfies_constraint(&existing_version, &constraint) {
-                let conflict_index = check_stack_dependencies(&name, matched, &stack);
-                if conflict_index == -1 {
-                    return Ok(None);
-                }
-                let parent = stack
-                    .iter()
-                    .map(|s| s.name.as_str())
-                    .collect::<Vec<_>>()
-                    .into_iter()
-                    .skip(conflict_index.max(0) as usize)
-                    .collect::<Vec<_>>()
-                    .join("/node_modules/");
-
-                let start = if conflict_index >= 2 {
-                    (conflict_index - 2) as usize
-                } else {
-                    0
-                };
-                let parent = stack[start..]
-                    .iter()
-                    .map(|s| s.name.as_str())
-                    .collect::<Vec<_>>()
-                    .join("/node_modules/");
-
-                unsatisfied.lock().unwrap().push(UnsatisfiedEntry {
-                    name: name.clone(),
-                    parent,
-                    url: matched_meta.dist.tarball.clone(),
-                });
-            } else {
-                let parent = stack
-                    .last()
-                    .map(|s| s.name.clone())
-                    .unwrap_or_default();
-                unsatisfied.lock().unwrap().push(UnsatisfiedEntry {
-                    name: name.clone(),
-                    parent,
-                    url: matched_meta.dist.tarball.clone(),
-                });
+            let conflict_index = check_stack_dependencies(&name, matched, &stack);
+            if conflict_index == -1 {
+                return Ok(None);
             }
+            let parent = stack.last().map(|s| s.name.clone()).unwrap_or_default();
+            unsatisfied_state().lock().unwrap().push(UnsatisfiedEntry {
+                name: name.clone(),
+                parent,
+                url: matched_meta.dist.tarball.clone(),
+            });
         }
     }
 
@@ -164,9 +134,7 @@ async fn collect_deps(
         let futures: Vec<_> = dependencies
             .iter()
             .filter(|(dep, range)| !has_circulation(dep, range, &new_stack))
-            .map(|(dep, range)| {
-                collect_deps(dep.clone(), range.clone(), new_stack.clone())
-            })
+            .map(|(dep, range)| collect_deps(dep.clone(), range.clone(), new_stack.clone()))
             .collect();
 
         futures::future::try_join_all(futures).await?;
@@ -182,10 +150,23 @@ async fn collect_deps(
 /// Return the highest version string from `versions` that satisfies `constraint`.
 fn best_match<'a>(versions: &[&'a str], constraint: &str) -> Option<&'a str> {
     if constraint.is_empty() {
-        return versions.last().copied();
+        return versions
+            .iter()
+            .filter_map(|v| Version::parse(v).ok().map(|p| (*v, p)))
+            .max_by(|(_, a), (_, b)| a.cmp(b))
+            .map(|(s, _)| s);
     }
 
-    let req = VersionReq::parse(constraint).ok()?;
+    // npm uses spaces as AND operators; the semver crate expects commas
+    let normalized = constraint
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .chunks(2)
+        .map(|chunk| chunk.join(" "))
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    let req = VersionReq::parse(&normalized).ok()?;
     versions
         .iter()
         .filter_map(|v| Version::parse(v).ok().map(|parsed| (*v, parsed)))
@@ -198,8 +179,12 @@ fn satisfies_constraint(version: &str, constraint: &str) -> bool {
     if constraint.is_empty() {
         return true;
     }
-    let Ok(req) = VersionReq::parse(constraint) else { return false };
-    let Ok(ver) = Version::parse(version) else { return false };
+    let Ok(req) = VersionReq::parse(constraint) else {
+        return false;
+    };
+    let Ok(ver) = Version::parse(version) else {
+        return false;
+    };
     req.matches(&ver)
 }
 
@@ -212,7 +197,7 @@ fn check_stack_dependencies(name: &str, version: &str, stack: &[StackEntry]) -> 
                 return i as i64;
             }
         } else {
-            return i as i64;
+            continue;
         }
     }
     -1
