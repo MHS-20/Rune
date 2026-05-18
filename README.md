@@ -2,6 +2,10 @@
 
 A lightweight, fast package manager for Node.js written in Rust. Rune implements the core functionality of npm with a focus on performance, leveraging Rust's async runtime and parallel execution capabilities.
 
+<p align="center">
+<img src="rune.png" alt="Logo" width="300"/>
+</p>
+
 ## Features
 
 - **Fast Dependency Resolution** - Parallel fetching and resolution of package manifests
